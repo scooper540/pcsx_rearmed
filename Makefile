@@ -376,6 +376,11 @@ frontend/menu.o: CFLAGS += -DSDL_OVERLAY_2X -DMENU_SHOW_VARSCALER=1
 ifeq "$(HAVE_EVDEV)" "1"
 OBJS += frontend/libpicofe/linux/in_evdev.o
 endif
+# Powkiddy X39 (make X39=1): CPU rotation + display engine scaler
+ifeq "$(X39)" "1"
+OBJS += frontend/plat_x39.o
+frontend/plat_sdl.o: CFLAGS += -DX39_VIDEO
+endif
 ifeq "$(HAVE_GLES)" "1"
 OBJS += frontend/libpicofe/gl.o frontend/libpicofe/gl_platform.o
 OBJS += frontend/libpicofe/gl_loader.o

@@ -9,6 +9,8 @@
  */
 
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include <assert.h>
 #include <SDL.h>
 
@@ -27,6 +29,9 @@
 #include "main.h"
 #include "plat.h"
 #include "revision.h"
+#ifdef X39_VIDEO
+#include "plat_x39.h"
+#endif
 
 #include "libpicofe/plat_sdl.c"
 
@@ -226,6 +231,20 @@ static void get_layer_pos(int *x, int *y, int *w, int *h)
   *h = pl_rearmed_cbs.screen_h;
 }
 
+#ifdef X39_VIDEO
+// drops the joystick buttons and hats, before libpicofe sees them
+static int x39_joy_axes_only(const SDL_Event *event)
+{
+  switch (event->type) {
+  case SDL_JOYBUTTONDOWN:
+  case SDL_JOYBUTTONUP:
+  case SDL_JOYHATMOTION:
+    return 0;
+  }
+  return 1;
+}
+#endif
+
 void plat_init(void)
 {
   static const char *hwfilters[] = { "linear", "nearest", NULL };
@@ -234,6 +253,22 @@ void plat_init(void)
   int ret;
 
   plat_sdl_quit_cb = quit_cb;
+#ifdef X39_VIDEO
+  // the X39 SDL sends every button as a key and as a joystick button:
+  // buttons from the keyboard, only the sticks from the joystick
+  // (X39_JOY_BUTTONS=1 keeps the joystick buttons too)
+  {
+    const char *e = getenv("X39_JOY_BUTTONS");
+    if (!e || e[0] != '1')
+      SDL_SetEventFilter(x39_joy_axes_only);
+  }
+  // sound: the 32-bit codec through the CFW's plug, with the sizes that work
+  // for DraStic (frames)
+  if (access("/mnt/card/cfw/alsa.conf", R_OK) == 0)
+    setenv("ALSA_CONFIG_PATH", "/mnt/card/cfw/alsa.conf", 0);
+  setenv("ALSA_BUFFER", "8192", 0);
+  setenv("ALSA_PERIOD", "2048", 0);
+#endif
 
   old_fullscreen = -1; // hack
 
@@ -279,12 +314,40 @@ void plat_init(void)
 
   in_sdl_init(&in_sdl_platform_data, sdl_event_handler);
   in_probe();
+#ifdef X39_VIDEO
+  // no analog stick is selected by default: use the SDL joystick (the
+  // buttons stay on the keyboard), its 2nd stick too when it has one.
+  // Controls > Analog controls in the menu can still change it.
+  if (in_adev[0] < 0) {
+    int i;
+    for (i = 0; i < IN_MAX_DEVS; i++) {
+      const char *n = in_get_dev_name(i, 1, 0);
+      SDL_Joystick *joy;
+      if (n == NULL || strncmp(n, "sdl:", 4) != 0 || strcmp(n, "sdl:keys") == 0)
+        continue;
+      in_adev[0] = i;
+      joy = SDL_NumJoysticks() > 0 ? SDL_JoystickOpen(0) : NULL;
+      if (joy != NULL && SDL_JoystickNumAxes(joy) >= 4)
+        in_adev[1] = i;
+      printf("x39: analog sticks from %s (%d axes)\n", n,
+        joy ? SDL_JoystickNumAxes(joy) : 0);
+      break;
+    }
+  }
+#endif
   pl_rearmed_cbs.only_16bpp = 1;
   pl_rearmed_cbs.pl_get_layer_pos = get_layer_pos;
 
   bgr_to_uyvy_init();
 
   assert(plat_sdl_screen);
+#ifdef X39_VIDEO
+  // CPU rotation + display engine scaler, SDL keeps the input and the sound
+  if (x39_video_init() == 0) {
+    plat_target.vout_method = 0;
+    x39_video_set_mode(g_menuscreen_w, g_menuscreen_h, 4, 3);
+  }
+#endif
   plugin_update();
   if (plat_target.vout_method == vout_mode_gl)
     gl_w_prev = plat_sdl_screen->w, gl_h_prev = plat_sdl_screen->h;
@@ -294,6 +357,9 @@ void plat_init(void)
 
 void plat_finish(void)
 {
+#ifdef X39_VIDEO
+  x39_video_finish();
+#endif
   free(shadow_fb);
   shadow_fb = NULL;
   free(menubg_img);
@@ -684,6 +750,17 @@ void *plat_gvideo_set_mode(int *w, int *h, int *bpp)
 
   if (g_novideo)
     return NULL;
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    // plugin_lib converts the PSX frame into shadow_fb (RGB565, stride w)
+    memset(shadow_fb, 0, (*w) * (*h) * 2);
+    x39_video_set_mode(*w, *h, 4, 3);
+    pl_plat_clear = NULL;
+    pl_plat_blit = NULL;
+    pl_plat_hud_print = NULL;
+    return shadow_fb;
+  }
+#endif
   if (plat_sdl_gl_active && plugin_owns_display())
     return NULL;
 
@@ -706,6 +783,12 @@ void *plat_gvideo_flip(void)
   int do_flip = 0;
   if (g_novideo)
     return NULL;
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    x39_video_present(shadow_fb, psx_w);
+    return shadow_fb;
+  }
+#endif
   if (plat_sdl_overlay != NULL) {
     SDL_Rect dstrect = {
       (plat_sdl_screen->w - g_layer_w) / 2,
@@ -756,6 +839,16 @@ void plat_video_menu_enter(int is_rom_loaded)
     return;
 
   /* surface will be lost, must adjust pl_vout_buf for menu bg */
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    memcpy(menubg_img, shadow_fb, psx_w * psx_h * 2);
+    pl_vout_buf = menubg_img;
+    x39_video_set_mode(g_menuscreen_w, g_menuscreen_h, 4, 3);
+    for (d = 0; d < IN_MAX_DEVS; d++)
+      in_set_config_int(d, IN_CFG_ANALOG_MAP_ULDR, 1);
+    return;
+  }
+#endif
   if (plat_sdl_overlay != NULL)
     uyvy_to_rgb565(menubg_img, psx_w * psx_h);
   else if (plat_sdl_gl_active)
@@ -794,6 +887,12 @@ void plat_video_menu_begin(void)
 
   if (g_novideo)
     return;
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    g_menuscreen_ptr = shadow_fb;
+    return;
+  }
+#endif
 
   g_scaler_old = g_scaler;
   if (plat_target.vout_fullscreen != vout_fullscreen_old ||
@@ -814,6 +913,13 @@ void plat_video_menu_end(void)
 
   if (g_novideo)
     return;
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    x39_video_present(g_menuscreen_ptr, g_menuscreen_pp);
+    g_menuscreen_ptr = NULL;
+    return;
+  }
+#endif
 
   if (plat_sdl_overlay != NULL) {
     SDL_Rect dstrect = {
@@ -857,6 +963,15 @@ void plat_video_menu_leave(void)
 
   if (g_novideo)
     return;
+#ifdef X39_VIDEO
+  if (x39_video_active()) {
+    memset(shadow_fb, 0, g_menuscreen_w * g_menuscreen_h * 2);
+    x39_video_set_mode(psx_w, psx_h, 4, 3);
+    for (d = 0; d < IN_MAX_DEVS; d++)
+      in_set_config_int(d, IN_CFG_ANALOG_MAP_ULDR, 0);
+    return;
+  }
+#endif
   if (plat_sdl_overlay != NULL || plat_sdl_gl_active)
     memset(shadow_fb, 0, g_menuscreen_w * g_menuscreen_h * 2);
 

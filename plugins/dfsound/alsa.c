@@ -16,6 +16,7 @@
  ***************************************************************************/
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define ALSA_PCM_NEW_HW_PARAMS_API
 #define ALSA_PCM_NEW_SW_PARAMS_API
@@ -24,6 +25,7 @@
 
 static snd_pcm_t *handle = NULL;
 static snd_pcm_uframes_t buffer_size;
+static int write_errors;
 
 static void alsa_finish(void);
 
@@ -121,16 +123,37 @@ static int alsa_init(void)
    goto out;
   }
 
- if((err=snd_pcm_hw_params_set_buffer_time_near(handle, hwparams, &buffer_time, 0))<0)
+ /* ALSA_BUFFER / ALSA_PERIOD (frames): sizes some codecs need instead of
+  * the 100 ms / 25 ms times below */
+ if (getenv("ALSA_BUFFER") && getenv("ALSA_PERIOD"))
   {
-   printf("Buffer time error: %s\n", snd_strerror(err));
-   goto out;
-  }
+   snd_pcm_uframes_t bsize = strtoul(getenv("ALSA_BUFFER"), NULL, 0);
+   snd_pcm_uframes_t psize = strtoul(getenv("ALSA_PERIOD"), NULL, 0);
 
- if((err=snd_pcm_hw_params_set_period_time_near(handle, hwparams, &period_time, 0))<0)
+   if((err=snd_pcm_hw_params_set_buffer_size_near(handle, hwparams, &bsize))<0)
+    {
+     printf("Buffer size error: %s\n", snd_strerror(err));
+     goto out;
+    }
+   if((err=snd_pcm_hw_params_set_period_size_near(handle, hwparams, &psize, 0))<0)
+    {
+     printf("Period size error: %s\n", snd_strerror(err));
+     goto out;
+    }
+  }
+ else
   {
-   printf("Period time error: %s\n", snd_strerror(err));
-   goto out;
+   if((err=snd_pcm_hw_params_set_buffer_time_near(handle, hwparams, &buffer_time, 0))<0)
+    {
+     printf("Buffer time error: %s\n", snd_strerror(err));
+     goto out;
+    }
+
+   if((err=snd_pcm_hw_params_set_period_time_near(handle, hwparams, &period_time, 0))<0)
+    {
+     printf("Period time error: %s\n", snd_strerror(err));
+     goto out;
+    }
   }
 
  if((err=snd_pcm_hw_params(handle, hwparams))<0)
@@ -147,6 +170,23 @@ static int alsa_init(void)
   }
 
  buffer_size = snd_pcm_status_get_avail(status);
+ {
+  snd_pcm_uframes_t bs = 0, ps = 0;
+  snd_output_t *o = NULL;
+
+  snd_pcm_hw_params_get_buffer_size(hwparams, &bs);
+  snd_pcm_hw_params_get_period_size(hwparams, &ps, NULL);
+  printf("alsa: '%s' %u Hz, buffer %lu, period %lu frames, avail %lu\n",
+   snd_pcm_name(handle), pspeed, (unsigned long)bs, (unsigned long)ps,
+   (unsigned long)buffer_size);
+  if (buffer_size == 0)
+   buffer_size = bs;
+  if (getenv("ALSA_DUMP") && snd_output_stdio_attach(&o, stdout, 0) == 0)
+   {
+    snd_pcm_dump(handle, o);
+    snd_output_close(o);
+   }
+ }
  retval = 0;
 
 out:
@@ -200,6 +240,12 @@ static void alsa_feed(void *pSound, int lBytes)
  else
   {
    int l = snd_pcm_avail(handle);
+   if (l < 0)
+    {
+     // suspended, or any error but an underrun: start again
+     snd_pcm_recover(handle, l, 1);
+     return;
+    }
    if (l < lBytes / 4)
     {
      if (l == 0)
@@ -209,7 +255,15 @@ static void alsa_feed(void *pSound, int lBytes)
     }
   }
 
- snd_pcm_writei(handle, pSound, lBytes / 4);
+ {
+  snd_pcm_sframes_t r = snd_pcm_writei(handle, pSound, lBytes / 4);
+  if (r < 0)
+   {
+    if (write_errors++ < 5)
+     printf("alsa: write error %s\n", snd_strerror((int)r));
+    snd_pcm_recover(handle, (int)r, 1);
+   }
+ }
 }
 
 void out_register_alsa(struct out_driver *drv)

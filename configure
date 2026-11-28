@@ -495,7 +495,12 @@ if [ "$need_sdl" = "yes" ]; then
     fail "sdl-config is missing; please install libsdl (libsdl1.2-dev)"
   CFLAGS="$CFLAGS `${SDL_CONFIG} --cflags`"
   MAIN_LDLIBS="`${SDL_CONFIG} --libs` $MAIN_LDLIBS"
-  check_sdl || fail "please install libsdl (libsdl1.2-dev)"
+  if ! check_sdl; then
+    # some SDL 1.2 builds use ALSA without linking it (libSDL.so has no
+    # DT_NEEDED on libasound): add it
+    MAIN_LDLIBS="$MAIN_LDLIBS -lasound"
+    check_sdl || fail "please install libsdl (libsdl1.2-dev)"
+  fi
 fi
 
 # check for tslib (only headers needed)
