@@ -31,5 +31,5 @@ Actions ATM7051 / ATS3605 consoles: a portrait framebuffer (480x854 on the X39),
 Do not use `fbset`: the framebuffer must stay at the panel size. In the menu, set Port 1 device to
 "Analog (SCPH-1150)" for the analog stick.
 
-Environment: `X39_DE=0` (plain SDL output), `X39_ROTATE=0|90|180|270`, `X39_DE_FILTER=0|1|2`, `X39_STRETCH=1`,
+Environment: `X39_DE=0` (plain SDL output), `X39_ROTATE=0|90|180|270`, `X39_DE_FILTER=0..5` (nearest, bilinear, sharp bilinear, bicubic, catmull-rom, lanczos), `X39_STRETCH=1`,
 `X39_INTEGER=1`, `X39_JOY_BUTTONS=1`.

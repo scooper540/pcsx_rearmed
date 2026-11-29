@@ -17,7 +17,8 @@
  *   X39_DE=0            do not use this output (plain SDL)
  *   X39_ROTATE=0..270   rotation, clockwise (default: SDL_VIDEO_FBCON_ROTATION,
  *                       else 270 for a portrait panel)
- *   X39_DE_FILTER=0|1|2 nearest, bilinear, sharp bilinear (default: 2,
+ *   X39_DE_FILTER=0..5  nearest, bilinear, sharp bilinear, bicubic,
+ *                       catmull-rom, lanczos (default: 2,
  *                       0 when the scale is an integer)
  *   X39_STRETCH=1       use the whole panel (no 4:3)
  *   X39_INTEGER=1       integer scale only
@@ -50,7 +51,7 @@
 
 #define LOG(...) fprintf(stderr, "[x39] " __VA_ARGS__)
 
-static const uint32_t de_coef[3][8] = {
+static const uint32_t de_coef[6][8] = {
 	/* 0: nearest */
 	{ 0x00400000, 0x00400000, 0x00400000, 0x00400000,
 	  0x00400000, 0x00400000, 0x00400000, 0x00400000 },
@@ -60,6 +61,15 @@ static const uint32_t de_coef[3][8] = {
 	/* 2: sharp bilinear */
 	{ 0x00400000, 0x023C0200, 0x04380400, 0x06340600,
 	  0x08300800, 0x06340600, 0x04380400, 0x023C0200 },
+	/* 3: bicubic */
+	{ 0x00400000, 0x04380400, 0x08300800, 0x0C280C00,
+	  0x10201000, 0x0C280C00, 0x08300800, 0x04380400 },
+	/* 4: Catmull-Rom */
+	{ 0x00400000, 0x02380600, 0x04320A00, 0x062A0E02,
+	  0x08181808, 0x0E2A0602, 0x0A320400, 0x06380200 },
+	/* 5: Lanczos */
+	{ 0x00400000, 0x013E0100, 0x023C0200, 0x033A0300,
+	  0x04380400, 0x033A0300, 0x023C0200, 0x013E0100 },
 };
 
 static struct {
@@ -378,7 +388,7 @@ void x39_video_set_mode(int sw, int sh, int aw, int ah)
 	oy = (x.lcd_h - oh) / 2;
 
 	filter = env_int("X39_DE_FILTER", (ow % iw == 0 && oh % ih == 0) ? 0 : 2);
-	if (filter < 0 || filter > 2)
+	if (filter < 0 || filter > 5)
 		filter = 0;
 
 	for (i = 0; i < x.pages; i++)
