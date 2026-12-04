@@ -791,7 +791,7 @@ static int handlepbp(const char *isofile) {
 		unsigned int dontcare[6];
 	} index_entry;
 	char psar_sig[11];
-	off_t psisoimg_offs, cdimg_base;
+	off_t psisoimg_offs, cdimg_base, block_bytes, end_offs = 0;
 	unsigned int cd_length;
 	unsigned int offsettab[8];
 	unsigned int psar_offs, index_entry_size, index_entry_offset;
@@ -917,7 +917,7 @@ static int handlepbp(const char *isofile) {
 		if (i > 1)
 			ti[i - 1].length = ti[i].start - ti[i - 1].start;
 	}
-	ti[numtracks].length = cd_length - ti[numtracks].start_offset / 2352;
+	ti[numtracks].length = cd_length - ti[numtracks].start;
 
 	// seek to ISO index
 	ret = fseeko(cdHandle, psisoimg_offs + 0x4000, SEEK_SET);
@@ -943,6 +943,10 @@ static int handlepbp(const char *isofile) {
 	}
 
 	cdimg_base = psisoimg_offs + 0x100000;
+	block_bytes = (off_t)CD_FRAMESIZE_RAW << compr_img->block_shift;
+	/* popstation/PSX2PSP store a block uncompressed when deflate doesn't
+	 * shrink it (or when compression is disabled), so a block exactly
+	 * one uncompressed block long is raw data. */
 	for (i = 0; i < compr_img->index_len; i++) {
 		ret = fread(&index_entry, 1, sizeof(index_entry), cdHandle);
 		if (ret != sizeof(index_entry)) {
@@ -957,8 +961,18 @@ static int handlepbp(const char *isofile) {
 			break;
 
 		compr_img->index_table[i] = cdimg_base + index_entry_offset;
+		if (index_entry_size == block_bytes)
+			compr_img->index_table[i] |= OFF_T_MSB;
+		end_offs = cdimg_base + index_entry_offset + index_entry_size;
 	}
-	compr_img->index_table[i] = cdimg_base + index_entry_offset + index_entry_size;
+	if (i == 0) {
+		SysPrintf("pbp: empty ISO index\n");
+		goto fail_index;
+	}
+	// the terminating entry is usually all zeros, so use the end
+	// of the last real block, not the terminator's offset
+	compr_img->index_table[i] = end_offs;
+	compr_img->index_len = i;
 
 	return 0;
 
