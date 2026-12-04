@@ -21,7 +21,7 @@ Actions ATM7051 / ATS3605 consoles: a portrait framebuffer (480x854 on the X39),
 
     cd project && source set_env.sh && unset DESTDIR
     cd pcsx_rearmed
-    ./configure --enable-neon --enable-threads --sound-drivers="alsa sdl"
+    SDL_CONFIG=$SYSROOT/usr/local/bin/sdl-config ./configure --enable-neon --enable-threads --sound-drivers="alsa sdl"
     make -j8 X39=1
 
 ## Run

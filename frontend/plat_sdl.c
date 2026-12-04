@@ -254,14 +254,6 @@ void plat_init(void)
 
   plat_sdl_quit_cb = quit_cb;
 #ifdef X39_VIDEO
-  // the X39 SDL sends every button as a key and as a joystick button:
-  // buttons from the keyboard, only the sticks from the joystick
-  // (X39_JOY_BUTTONS=1 keeps the joystick buttons too)
-  {
-    const char *e = getenv("X39_JOY_BUTTONS");
-    if (!e || e[0] != '1')
-      SDL_SetEventFilter(x39_joy_axes_only);
-  }
   // sound: the 32-bit codec through the CFW's plug, with the sizes that work
   // for DraStic (frames)
   if (access("/mnt/card/cfw/alsa.conf", R_OK) == 0)
@@ -287,6 +279,17 @@ void plat_init(void)
   ret = plat_sdl_init();
   if (ret != 0)
     exit(1);
+#ifdef X39_VIDEO
+  // the X39 SDL sends every button as a key and as a joystick button:
+  // buttons from the keyboard, only the sticks from the joystick
+  // (X39_JOY_BUTTONS=1 keeps the joystick buttons too)
+  // must come after SDL_Init(), which resets the event filter
+  {
+    const char *e = getenv("X39_JOY_BUTTONS");
+    if (!e || e[0] != '1')
+      SDL_SetEventFilter(x39_joy_axes_only);
+  }
+#endif
 
   ver = SDL_Linked_Version();
   sdl12_compat = ver->patch >= 50;
