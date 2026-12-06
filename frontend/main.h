@@ -22,7 +22,7 @@
 #include <stdlib.h>
 #include "config.h"
 
-#define PCSX_DOT_DIR "/.pcsx/"
+#define PCSX_DOT_DIR "/cfw/apps/pcsx/"
 #define DEFAULT_MEM_CARD_1 PCSX_DOT_DIR "memcards/card1.mcd"
 #define DEFAULT_MEM_CARD_2 PCSX_DOT_DIR "memcards/card2.mcd"
 #define MEMCARD_DIR        PCSX_DOT_DIR "memcards/"
